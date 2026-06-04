@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>테트리스</title>
+  <style>
+    :root{--bg:#111;--panel:#1e1e1e;--accent:#00bcd4;--text:#fff}
+    html,body{height:100%;margin:0;font-family:Arial,Helvetica,sans-serif;background:var(--bg);color:var(--text)}
+    .wrap{display:flex;align-items:center;justify-content:center;height:100%;padding:24px;box-sizing:border-box}
+    .game{display:flex;gap:20px;align-items:flex-start}
+    canvas{background:#000;border:6px solid #222;image-rendering:pixelated}
+    .sidebar{width:240px;background:var(--panel);padding:16px;border-radius:8px}
+    h1{font-size:18px;margin:0 0 12px}
+    .info{font-size:14px;line-height:1.6}
+    .btn{display:inline-block;background:var(--accent);color:#000;padding:8px 12px;margin-top:10px;border-radius:6px;text-decoration:none;cursor:pointer}
+    .controls{margin-top:12px;font-size:13px}
+    .footer{margin-top:12px;font-size:12px;color:#bbb}
+    .board-wrap{box-shadow:0 8px 24px rgba(0,0,0,0.6)}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="game">
+      <div class="board-wrap">
+        <canvas id="board" width="300" height="600"></canvas>
+      </div>
+      <div class="sidebar">
+        <h1>테트리스</h1>
+        <div class="info">
+          <div><strong>점수:</strong> <span id="score">0</span></div>
+          <div><strong>라인:</strong> <span id="lines">0</span></div>
+          <div><strong>레벨:</strong> <span id="level">1</span></div>
+          <div><strong>상태:</strong> <span id="status">준비</span></div>
+        </div>
+          <canvas id="next" width="120" height="120" style="background:#0a0a0a;margin-top:10px;display:block;border-radius:4px;border:1px solid #222"></canvas>
+          <div style="font-size:13px;margin-top:6px">다음 블록</div>
+        <button id="startBtn" class="btn">시작</button>
+        <div class="controls">
+          <div><strong>조작:</strong></div>
+          <div>← → : 이동</div>
+          <div>↑ : 회전</div>
+          <div>↓ : 소프트 드롭</div>
+          <div>Space : 하드 드롭</div>
+          <div>R : 재시작</div>
+          <div>P : 일시정지</div>
+        </div>
+        <div class="footer">HTML5 canvas로 구현된 간단한 테트리스</div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('board');
+    const ctx = canvas.getContext('2d');
+    const COLS = 10, ROWS = 20;
+    const BLOCK = canvas.width / COLS; // 30
+
+    const COLORS = {
+      0: '#000',
+      1: '#00f0f0', // I
+      2: '#0000f0', // J
+      3: '#f0a000', // L
+      4: '#f0f000', // O
+      5: '#00f000', // S
+      6: '#a000f0', // T
+      7: '#f00000'  // Z
+    };
+
+    const SHAPES = [
+      [],
+      [[0,0,0,0],[1,1,1,1],[0,0,0,0],[0,0,0,0]],
+      [[2,0,0],[2,2,2],[0,0,0]],
+      [[0,0,3],[3,3,3],[0,0,0]],
+      [[4,4],[4,4]],
+      [[0,5,5],[5,5,0],[0,0,0]],
+      [[0,6,0],[6,6,6],[0,0,0]],
+      [[7,7,0],[0,7,7],[0,0,0]]
+    ];
+
+    function createMatrix(cols, rows){
+      const m=[]; for(let y=0;y<rows;y++){ m.push(new Array(cols).fill(0)); } return m;
+    }
+
+    const arena = createMatrix(COLS, ROWS);
+
+    function drawCell(x,y,val){
+      ctx.fillStyle = val ? COLORS[val] : '#111';
+      ctx.fillRect(x*BLOCK, y*BLOCK, BLOCK-1, BLOCK-1);
+    }
+
+    function draw(){
+      ctx.clearRect(0,0,canvas.width,canvas.height);
+      for(let y=0;y<ROWS;y++){
+        for(let x=0;x<COLS;x++){
+          drawCell(x,y, arena[y][x]);
+        }
+      }
+      drawPiece(current);
+    }
+
+    function drawPiece(piece){
+      const m = piece.matrix;
+      for(let y=0;y<m.length;y++){
+        for(let x=0;x<m[y].length;x++){
+          if(m[y][x]) drawCell(piece.x + x, piece.y + y, m[y][x]);
+        }
+      }
+    }
+
+    function collide(arena, piece){
+      const m = piece.matrix;
+      for(let y=0;y<m.length;y++){
+        for(let x=0;x<m[y].length;x++){
+          if(m[y][x]){
+            const py = piece.y + y;
+            const px = piece.x + x;
+            // ignore cells above the visible area (py < 0)
+            if(px < 0 || px >= COLS || py >= ROWS) return true;
+            if(py >= 0 && arena[py][px]) return true;
+          }
+        }
+      }
+      return false;
+    }
+
+    function merge(arena, piece){
+      const m = piece.matrix;
+      for(let y=0;y<m.length;y++){
+        for(let x=0;x<m[y].length;x++){
+          if(m[y][x]) arena[piece.y+y][piece.x+x] = m[y][x];
+        }
+      }
+    }
+
+    function rotate(matrix, dir){
+      // transpose
+      for(let y=0;y<matrix.length;y++){
+        for(let x=0;x<y;x++){
+          [matrix[x][y], matrix[y][x]] = [matrix[y][x], matrix[x][y]];
+        }
+      }
+      if(dir>0) matrix.forEach(row=>row.reverse());
+      else matrix.reverse();
+    }
+
+    function playerRotate(dir){
+      const pos = current.x;
+      rotate(current.matrix, dir);
+      let offset = 1;
+      while(collide(arena, current)){
+        current.x += offset;
+        offset = -(offset + (offset>0?1:-1));
+        if(Math.abs(offset) > current.matrix[0].length){
+          rotate(current.matrix, -dir);
+          current.x = pos;
+          return;
+        }
+      }
+    }
+
+    function clearLines(){
+      let rowCount=0;
+      outer: for(let y=ROWS-1;y>=0;y--){
+        for(let x=0;x<COLS;x++){
+          if(!arena[y][x]){ continue outer; }
+        }
+        const row = arena.splice(y,1)[0].fill(0);
+        arena.unshift(new Array(COLS).fill(0));
+        rowCount++;
+        y++;
+      }
+      if(rowCount>0){
+        score += (rowCount === 1?40: rowCount===2?100: rowCount===3?300:1200) * level;
+        lines += rowCount;
+        level = Math.floor(lines / 10) + 1;
+        updateUI();
+      }
+    }
+
+    function spawnPiece(){
+      const id = Math.floor(Math.random()* (SHAPES.length-1)) +1;
+      const matrix = SHAPES[id].map(row=>row.slice());
+      const piece = {x: Math.floor((COLS - matrix[0].length)/2), y: -matrix.length, matrix, id};
+      return piece;
+    }
+
+    function playerDrop(){
+      current.y++;
+      if(collide(arena, current)){
+        current.y--;
+        merge(arena, current);
+        clearLines();
+        current = nextPiece;
+        nextPiece = spawnPiece();
+        drawNext();
+        if(collide(arena, current)){
+          gameOver();
+        }
+      }
+      dropCounter = 0;
+      updateUI();
+    }
+
+    function hardDrop(){
+      while(!collide(arena, {...current, y: current.y+1})){
+        current.y++;
+      }
+      playerDrop();
+      score += 2 * level;
+    }
+
+    let current = spawnPiece();
+    let nextPiece = spawnPiece();
+
+    let dropCounter = 0;
+    let dropInterval = 1000; // ms
+    let lastTime = 0;
+
+    let score = 0, lines = 0, level = 1;
+    let running = false, paused=false;
+
+    function update(time=0){
+      if(!running || paused) return;
+      const delta = time - lastTime;
+      lastTime = time;
+      dropCounter += delta;
+      if(dropCounter > Math.max(100, dropInterval - (level-1)*80)){
+        playerDrop();
+      }
+      draw();
+      requestAnimationFrame(update);
+    }
+
+    function updateUI(){
+      document.getElementById('score').textContent = score;
+      document.getElementById('lines').textContent = lines;
+      document.getElementById('level').textContent = level;
+      document.getElementById('status').textContent = paused? '일시정지' : running? '플레이중' : '정지';
+    }
+
+    function resetGame(){
+      for(let y=0;y<ROWS;y++) arena[y].fill(0);
+      score = 0; lines = 0; level =1;
+      current = spawnPiece(); nextPiece = spawnPiece();
+      running = false; paused=false;
+      updateUI(); draw(); drawNext();
+    }
+
+    function startGame(){
+      resetGame();
+      running = true;
+      lastTime = performance.now();
+      requestAnimationFrame(update);
+      updateUI();
+    }
+
+    function gameOver(){
+      running = false;
+      document.getElementById('status').textContent = '게임오버';
+      ctx.fillStyle = 'rgba(0,0,0,0.6)';
+      ctx.fillRect(0, canvas.height/2 - 30, canvas.width, 60);
+      ctx.fillStyle = '#fff';
+      ctx.font = '20px Arial';
+      ctx.textAlign = 'center';
+      ctx.fillText('게임 오버 - R 키로 재시작', canvas.width/2, canvas.height/2 + 6);
+    }
+
+    document.addEventListener('keydown', e => {
+      const controlKeys = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', ' ', 'r', 'R', 'p', 'P'];
+      if(controlKeys.includes(e.key)) e.preventDefault();
+      if(!running && e.key.toLowerCase() !== 'r' && e.key.toLowerCase() !== 'p' && e.key !== ' ' ) return;
+      if(e.key === 'ArrowLeft'){
+        current.x--; if(collide(arena,current)) current.x++; draw();
+      }else if(e.key === 'ArrowRight'){
+        current.x++; if(collide(arena,current)) current.x--; draw();
+      }else if(e.key === 'ArrowUp'){
+        playerRotate(1); draw();
+      }else if(e.key === 'ArrowDown'){
+        playerDrop(); draw();
+      }else if(e.key === ' '){
+        hardDrop(); draw();
+      }else if(e.key.toLowerCase() === 'r'){
+        startGame();
+      }else if(e.key.toLowerCase() === 'p'){
+        paused = !paused;
+        if(!paused && running) { lastTime = performance.now(); requestAnimationFrame(update); }
+        updateUI();
+      }
+    });
+
+    document.getElementById('startBtn').addEventListener('click', e=>{
+      startGame();
+      e.target.blur();
+    });
+
+    // --- Next-piece preview rendering ---
+    const nextCanvas = document.getElementById('next');
+    const nctx = nextCanvas.getContext('2d');
+
+    function drawNext(){
+      nctx.clearRect(0,0,nextCanvas.width,nextCanvas.height);
+      if(!nextPiece) return;
+      const m = nextPiece.matrix;
+      const cols = m[0].length; const rows = m.length;
+      const pad = 8;
+      const scale = Math.floor((nextCanvas.width - pad*2) / Math.max(cols, rows));
+      const offsetX = Math.floor((nextCanvas.width - cols*scale)/2);
+      const offsetY = Math.floor((nextCanvas.height - rows*scale)/2);
+      for(let y=0;y<rows;y++){
+        for(let x=0;x<cols;x++){
+          if(m[y][x]){
+            nctx.fillStyle = COLORS[m[y][x]] || '#666';
+            nctx.fillRect(offsetX + x*scale, offsetY + y*scale, scale-2, scale-2);
+          }
+        }
+      }
+    }
+
+    // 초기 화면
+    updateUI(); draw(); drawNext();
+  </script>
+</body>
+</html>
